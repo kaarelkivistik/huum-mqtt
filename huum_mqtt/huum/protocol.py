@@ -94,7 +94,8 @@ class SensorReading:
 
 @dataclass(frozen=True)
 class StateReport:
-    """0x08 - the authoritative heating-state report."""
+    """0x08 - the authoritative heating-state report. Also the base of the 0x07
+    ControlEcho, which shares its session fields."""
     target_temperature: int
     heating_started_at: datetime | None
     heating_ends_at: datetime | None
@@ -106,10 +107,9 @@ class StateReport:
 
 
 @dataclass(frozen=True)
-class ControlEcho:
-    """0x07 - command we sent, or the heater's echo of it."""
-    target_temperature: int
-    reported_at: datetime | None
+class ControlEcho(StateReport):
+    """0x07 - command we sent, or the heater's echo of it. Its session fields
+    mirror the 0x08 layout."""
 
 
 # --------------------------------------------------------------------------- #
@@ -159,22 +159,23 @@ def parse_sensor_reading(payload: bytes) -> SensorReading:
     )
 
 
+def _session_fields(payload: bytes) -> dict:
+    return {
+        "target_temperature": payload[1],
+        "heating_started_at": _le_to_ts(payload[7:11]),
+        "heating_ends_at": _le_to_ts(payload[11:15]),
+        "reported_at": _le_to_ts(payload[15:19]),
+    }
+
+
 def parse_state_report(payload: bytes) -> StateReport:
-    return StateReport(
-        target_temperature=payload[1],
-        heating_started_at=_le_to_ts(payload[7:11]),
-        heating_ends_at=_le_to_ts(payload[11:15]),
-        reported_at=_le_to_ts(payload[15:19]),
-    )
+    return StateReport(**_session_fields(payload))
 
 
 def parse_control(payload: bytes) -> ControlEcho:
-    # In an ON command, offsets 7/11/15 hold start/end/start timestamps; in an
-    # OFF command only offset 15 is set. We surface the one at 15 as reported_at.
-    return ControlEcho(
-        target_temperature=payload[1],
-        reported_at=_le_to_ts(payload[15:19]),
-    )
+    # ON holds start/end/start timestamps at offsets 7/11/15; OFF zeroes 7 and
+    # 11 and sets only 15, so it parses as not heating.
+    return ControlEcho(**_session_fields(payload))
 
 
 # --------------------------------------------------------------------------- #

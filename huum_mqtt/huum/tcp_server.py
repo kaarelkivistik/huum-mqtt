@@ -29,6 +29,8 @@ class HuumTcpServer:
         self._ping_frequency = ping_frequency
         self._writer: asyncio.StreamWriter | None = None
         self._server: asyncio.Server | None = None
+        # Last 0x07 written to the controller and not yet echoed or superseded.
+        self._pending_control: bytes | None = None
 
         # Callbacks wired by main.py. Any may be async.
         self.on_handshake: Handler | None = None
@@ -77,6 +79,9 @@ class HuumTcpServer:
             return
         assert self._writer is not None
         _LOGGER.debug("TX %s", data.hex())
+        # Set before drain() can yield, so a fast echo can't arrive first.
+        if data[0] == p.MessageType.LOCAL_HEATER_CONTROL:
+            self._pending_control = data
         self._writer.write(data)
         await self._writer.drain()
 
@@ -132,9 +137,15 @@ class HuumTcpServer:
         elif msg_type == p.MessageType.SENSOR_READING:
             await self._fire(self.on_sensor, p.parse_sensor_reading(frame))
         elif msg_type == p.MessageType.CLOUD_UPDATE:
+            self._pending_control = None
             await self._fire(self.on_state_report, p.parse_state_report(frame))
         elif msg_type == p.MessageType.LOCAL_HEATER_CONTROL:
-            await self._fire(self.on_control, p.parse_control(frame))
+            if frame == self._pending_control:
+                self._pending_control = None
+                await self._fire(self.on_control, p.parse_control(frame))
+            else:
+                _LOGGER.info("Ignoring 0x07 that doesn't echo our last command: %s",
+                             frame.hex())
         elif msg_type == p.MessageType.TELEMETRY_0E:
             pass  # constant telemetry, purpose unknown; ignore for now
         else:

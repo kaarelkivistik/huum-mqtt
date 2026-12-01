@@ -9,8 +9,9 @@ See [DOCS.md](DOCS.md) for setup (network prerequisites, options, entities).
 ## Status
 
 Reverse-engineered and tested against firmware `UQ4-4.4.18.0-5c1a4c75-16`
-(`UQ4.2 EU WiFi`). Protocol encode/decode is covered by unit tests built from
-real packet captures (`test/`).
+(`UQ4.2 EU WiFi`) and `UQ4-4-2.2.1218-3a6ea3ae-4` (`UQ4 EU WiFi`). Protocol
+encode/decode is covered by unit tests built from real packet captures
+(`test/`).
 
 ## Development
 

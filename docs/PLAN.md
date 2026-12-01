@@ -37,6 +37,11 @@ Timestamps are little-endian uint32 unix seconds.
   - Captured idle: `09 17 00 3C 26 02 00 00 00 00 00` -> temp 23, freq 60,
     status 0x26.
 - `0x08` CLOUD_UPDATE: logged by upstream; semantics TBD.
+- `0x07` echo (24 B): byte-identical echo of the `0x07` command we sent. On
+  firmware `UQ4-4-2.2.1218-3a6ea3ae-4` (`UQ4 EU WiFi`) no `0x08` follows a
+  remote start or stop, so the echo is the only confirmation. We apply only an
+  exact echo of our last command, and any `0x08` supersedes it. A stop made on
+  the panel does send a `0x08`.
 - `0x0E` (undocumented): `0E <int32 = -24> <int32 = 125> <timestamp>`, periodic
   (~40s). Purpose unknown. Log/ignore for v1.
 
@@ -69,8 +74,9 @@ Heating state is NOT in the 0x09 status byte. It comes from **0x08**.
 ### State model (settled)
 - current_temperature <- 0x09 [1]
 - target_temperature  <- 0x08/0x07 [1]
-- hvac mode/action    <- 0x08 startTS (non-zero = heat/heating; zero = off/idle)
-- attribute session_ends_at <- 0x08 endTS
+- hvac mode/action    <- 0x08 or 0x07 echo startTS (non-zero = heat/heating;
+  zero = off/idle)
+- attribute session_ends_at <- 0x08 or 0x07 echo endTS
 
 ### Still open (non-blocking)
 - byte `[5]` of 0x09 as continuous heating/recovery signal (needs a sample set).

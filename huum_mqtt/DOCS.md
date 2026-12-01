@@ -51,10 +51,14 @@ Created automatically via MQTT Discovery, grouped under one device (keyed on the
 controller's MAC):
 
 - **Climate** – off/heat, current temperature, target temperature, and action
-  (heating/idle/off). State is derived from the controller's own reports, so
-  starts made from the physical panel show up here too.
+  (heating/idle/off). State comes from the controller's own reports and its
+  echo of commands sent from HA. Starts and stops made on the physical panel
+  show up here too, through the controller's 0x08 state reports.
 - **Session duration** (number) – hours sent to the heater when it is turned on.
 - **Session ends at** (sensor) – when the current heating session will stop.
+  Once this time passes, the session is shown as off at the controller's next
+  status report (within `update_frequency` seconds) or when the setpoint is
+  changed.
 
 ## Notes & limitations
 

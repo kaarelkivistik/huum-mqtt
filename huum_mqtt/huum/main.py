@@ -74,6 +74,8 @@ def wire(
     tcp.on_handshake = on_handshake
     tcp.on_sensor = on_sensor
     tcp.on_state_report = on_state_report
+    # Some firmware answers a remote command with only the 0x07 echo, no 0x08.
+    tcp.on_control = on_state_report
     tcp.on_disconnect = on_disconnect
 
     # ---- MQTT commands -> controller ------------------------------------- #
@@ -86,6 +88,8 @@ def wire(
             _LOGGER.warning("Unknown mode command: %s", mode)
 
     async def on_set_temperature(temp: float) -> None:
+        # Don't let a setpoint change restart a session that has already ended.
+        state.expire()
         desired["target"] = int(round(temp))
         # Reflect the setpoint in HA immediately, even while off.
         state.target_temperature = desired["target"]

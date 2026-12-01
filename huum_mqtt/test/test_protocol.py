@@ -6,7 +6,6 @@ Run: python3 -m unittest discover -s test   (from the huum-mqtt directory)
 import os
 import sys
 import unittest
-from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -29,6 +28,11 @@ STATE_START = hx("084700000000034638c96a5646c96a4738c96a000000000100")
 STATE_STOP = hx("0847000000000300000000000000008538c96a000000000100")
 CTRL_ON_SENT = hx("074700000000035a37c96a6a45c96a5a37c96aecc5ef1000")
 CTRL_OFF_SENT = hx("0747000000000300000000000000008238c96a7559fc1000")
+# From UQ4 EU WiFi, firmware UQ4-4-2.2.1218-3a6ea3ae-4.
+CTRL_ON_ECHO = hx("07460000000003ebee0d6b1b190e6bebee0d6becc5ef1000")   # 70 °C, 3 h
+CTRL_OFF_ECHO = hx("07450000000003000000000000000041d00e6b7559fc1000")  # 69 °C
+# Sent after a session started from HA was stopped on the panel.
+STATE_PANEL_STOP = hx("084500000000030000000000000000eed00e6b000000000100")
 CFG_SENT = hx("02f8fec86a3c00")
 
 
@@ -68,6 +72,27 @@ class TestDecode(unittest.TestCase):
         self.assertIsNone(s.heating_ends_at)
         self.assertIsNotNone(s.reported_at)
 
+    def test_control_echo_on_means_heating(self):
+        c = p.parse_control(CTRL_ON_ECHO)
+        self.assertEqual(c.target_temperature, 70)
+        self.assertTrue(c.heating)
+        delta = c.heating_ends_at - c.heating_started_at
+        self.assertEqual(delta.total_seconds(), 3 * 3600)
+
+    def test_panel_stop_report_means_off(self):
+        s = p.parse_state_report(STATE_PANEL_STOP)
+        self.assertEqual(s.target_temperature, 69)
+        self.assertFalse(s.heating)
+        self.assertIsNone(s.heating_ends_at)
+
+    def test_control_echo_off_means_off(self):
+        c = p.parse_control(CTRL_OFF_ECHO)
+        self.assertEqual(c.target_temperature, 69)
+        self.assertFalse(c.heating)
+        self.assertIsNone(c.heating_started_at)
+        self.assertIsNone(c.heating_ends_at)
+        self.assertIsNotNone(c.reported_at)
+
 
 class TestEncode(unittest.TestCase):
     def test_build_heater_on_matches_capture(self):
@@ -75,6 +100,16 @@ class TestEncode(unittest.TestCase):
         start = p._le_to_ts(hx("5a37c96a"))
         out = p.build_heater_on(71, duration_hours=1, now=start)
         self.assertEqual(out.hex(), CTRL_ON_SENT.hex())
+
+    def test_control_echo_is_our_heater_on(self):
+        start = p._le_to_ts(hx("ebee0d6b"))
+        out = p.build_heater_on(70, 3, now=start)
+        self.assertEqual(out.hex(), CTRL_ON_ECHO.hex())
+
+    def test_control_echo_is_our_heater_off(self):
+        ts = p._le_to_ts(hx("41d00e6b"))
+        out = p.build_heater_off(69, now=ts)
+        self.assertEqual(out.hex(), CTRL_OFF_ECHO.hex())
 
     def test_build_heater_off_matches_capture(self):
         ts = p._le_to_ts(hx("8238c96a"))
@@ -89,12 +124,6 @@ class TestEncode(unittest.TestCase):
     def test_frequency_bounds(self):
         with self.assertRaises(ValueError):
             p.build_frequency_update(256)
-
-    def test_on_then_parse_roundtrip(self):
-        now = datetime(2026, 10, 9, 18, 0, 0, tzinfo=timezone.utc)
-        frame = p.build_heater_on(80, 2, now=now)
-        echo = p.parse_control(frame)
-        self.assertEqual(echo.target_temperature, 80)
 
 
 class TestFraming(unittest.TestCase):
