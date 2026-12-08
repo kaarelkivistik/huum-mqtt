@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 
 from . import protocol as p
 from .mqtt_bridge import HuumMqttBridge
@@ -12,6 +13,11 @@ from .state import DeviceState
 from .tcp_server import HuumTcpServer
 
 _LOGGER = logging.getLogger("huum")
+
+# A command's confirmation (0x08, or a 0x07 echo on some firmware) has taken up
+# to 3 s in captures. An unconfirmed heat stops counting after this long, so a
+# lost command can't make a much later setpoint start the heater.
+COMMAND_CONFIRM_SECONDS = 10
 
 
 def _env_int(name: str, default: int) -> int:
@@ -27,13 +33,39 @@ def wire(
     state: DeviceState,
     desired: dict,
     offline_grace: float = 0,
+    confirm_window: float = COMMAND_CONFIRM_SECONDS,
 ) -> None:
     """Connect controller events to state+MQTT, and MQTT commands to control.
 
     The controller drops and re-opens its TCP connection periodically (~40 min);
     `offline_grace` seconds of absence are tolerated before HA sees it offline.
+
+    Until the controller reports its state after a heat/off command, that
+    command decides how a setpoint is sent, so a setpoint sent right after it
+    (as automations do) follows what the command asked for. An unconfirmed heat
+    counts for `confirm_window` seconds. An unconfirmed off counts until a
+    report that isn't the late confirmation of an earlier heat.
     """
     pending_offline: dict[str, asyncio.Task] = {}
+    # (heating, time.monotonic() when sent) of a command not yet confirmed.
+    unconfirmed: tuple[bool, float] | None = None
+
+    def note_command(heating: bool) -> None:
+        nonlocal unconfirmed
+        # A dropped heat asks for nothing; a dropped off still rules out heat.
+        if heating and not tcp.connected:
+            return
+        unconfirmed = (heating, time.monotonic())
+
+    def command_is_recent() -> bool:
+        return (unconfirmed is not None
+                and time.monotonic() - unconfirmed[1] < confirm_window)
+
+    def unconfirmed_heat() -> bool:
+        return unconfirmed is not None and unconfirmed[0] and command_is_recent()
+
+    def unconfirmed_off() -> bool:
+        return unconfirmed is not None and not unconfirmed[0]
 
     def cancel_pending_offline() -> None:
         task = pending_offline.pop("task", None)
@@ -53,6 +85,11 @@ def wire(
         await bridge.publish_state()
 
     async def on_state_report(s: p.StateReport) -> None:
+        nonlocal unconfirmed
+        # A heating report this soon after our off confirms an earlier heat,
+        # not the off. Any other report settles the command.
+        if not (s.heating and unconfirmed_off() and command_is_recent()):
+            unconfirmed = None
         state.apply_state_report(s)
         if s.target_temperature:
             desired["target"] = s.target_temperature
@@ -79,8 +116,10 @@ def wire(
     # ---- MQTT commands -> controller ------------------------------------- #
     async def on_set_mode(mode: str) -> None:
         if mode == "heat":
+            note_command(True)
             await tcp.send_heater_on(desired["target"], bridge.duration_hours)
         elif mode == "off":
+            note_command(False)
             await tcp.send_heater_off(desired["target"])
         else:
             _LOGGER.warning("Unknown mode command: %s", mode)
@@ -89,9 +128,14 @@ def wire(
         desired["target"] = int(round(temp))
         # Reflect the setpoint in HA immediately, even while off.
         state.target_temperature = desired["target"]
-        # Re-arm with the new setpoint if we're currently heating.
-        if state.heating:
+        # Re-arm with the new setpoint if we're heating, or just asked to.
+        if unconfirmed_heat() or (state.heating and not unconfirmed_off()):
+            note_command(True)
             await tcp.send_heater_on(desired["target"], bridge.duration_hours)
+        elif unconfirmed_off():
+            # Re-send so the controller's confirmation carries the new setpoint.
+            note_command(False)
+            await tcp.send_heater_off(desired["target"])
         await bridge.publish_state()
 
     bridge.on_set_mode = on_set_mode

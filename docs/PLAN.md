@@ -116,7 +116,11 @@ huum-mqtt/
 ### Control semantics
 - mode heat -> `0x07` ON(target, duration). duration from number entity/option.
 - mode off  -> `0x07` OFF(target).
-- set temperature -> store; if currently heating, re-send ON(new target).
+- set temperature -> store; re-send ON(new target) if heating. Until the
+  controller reports its state after a heat/off command, that command decides
+  instead: after heat (for up to 10 s) re-send ON, after off re-send
+  OFF(new target), so a setpoint right after a mode change isn't lost or
+  turned into a restart.
 - action/mode corrected from device 0x09 (detects panel-initiated starts).
 
 ## Milestones

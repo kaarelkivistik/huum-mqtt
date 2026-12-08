@@ -1,5 +1,13 @@
 # Changelog
 
+## TBA
+
+- A setpoint sent right after turning heat on or off, before the controller
+  confirms the command, now follows that command: after heat it's sent to the
+  heater instead of being lost, and after off it's sent with a repeated off
+  instead of turning heating back on. Automations that set the mode and then
+  the temperature hit this.
+
 ## 0.1.1
 
 - The controller drops and re-opens its connection roughly every 40 minutes.
